@@ -17,24 +17,17 @@
 #include "ADC_interface.h"
 #include "ADC_private.h"
 
-static u16* ADC_u8ResultAsync;
-static void(*pfNotification_Job)(void) = NULL;
-static u8 ADC_u8ISRState ;
-static u16* ADC_u8ChainResultAsync;
-static u8 * ADC_pu8ChainChannel ;
-static u8 ADC_u8ChainSize ;
-static u8 ADC_u8Index ;
-static u8 ADC_u8State= ADC_IDLE ;
+static volatile u16* ADC_u8ResultAsync;
+static volatile void(*pfNotification_Job)(void) = NULL;
+static volatile u8 ADC_u8ISRState ;
+static volatile u16* ADC_u8ChainResultAsync;
+static volatile u8 * ADC_pu8ChainChannel ;
+static volatile u8 ADC_u8ChainSize ;
+static volatile u8 ADC_u8Index ;
+static volatile u8 ADC_u8State= ADC_IDLE ;
 
 
-//static u8 ADC_u8MethodReconfiguered = 0;
-//static u8 ADC_u8NewMethod ;
 
-//static u8 ADC_u8Ref;
-//static u8 ADC_u8Channel;
-//static u8 ADC_u8Method;
-//static u8 ADC_u8Channel;
-//static u8 ADC_u8TriggerSource;
 
 static struct ADC_Config
 {
@@ -87,6 +80,55 @@ void ADC_u8SetCallBack(void(*pfCallBack)(void)){
 	pfNotification_Job = pfCallBack;
 }
 //=========================================================================
+
+void ADC_voidOn(){
+	SET_BIT(ADCSRA, ADEN);
+
+}
+void ADC_voidOff(){
+	CLR_BIT(ADCSRA, ADEN);
+}
+
+void ADC_voidChangeRef(u8 Copy_u8Ref){
+	if( Copy_u8Ref == INTERNAL_REF){
+		SET_BIT(ADMUX, 7);
+		SET_BIT(ADMUX, 6);
+	}
+	else if(Copy_u8Ref == EXTERNAL_AVCC){
+		CLR_BIT(ADMUX, 7);
+		SET_BIT(ADMUX, 6);
+	}
+	else if(Copy_u8Ref == EXTERNAL_AREF){
+		CLR_BIT(ADMUX, 7);
+		CLR_BIT(ADMUX, 6);
+	}
+}
+void ADC_voidChangeChannel(u8 Copy_u8Channel){
+	WRITE_BITS(ADMUX,Copy_u8Channel,0,4);
+}
+
+void ADC_voidChangeMode(u8 Copy_u8Mode, u8 Copy_u8Source){
+	if(Copy_u8Mode == ADC_SINGLE_CONVERSION){
+		CLR_BIT(ADCSRA,ADATE);
+	}
+	else if(Copy_u8Mode == ADC_AUTO_TRIGGER){
+		WRITE_BITS(SFIOR,Copy_u8Source,5,7);
+		SET_BIT(ADCSRA,ADATE);
+		ADC_u8ISRState = ADC_AUTO_TRIGGER_ASYNCH;
+	}
+}
+
+void ADC_voidChangeMethod(u8 Copy_u8Method){
+	Copy_u8Method == ADC_POLLING ? CLR_BIT(ADCSRA,ADIE) : SET_BIT(ADCSRA,ADIE);
+}
+void ADC_voidChangePrescaler(u8 Copy_u8Prescaler){
+	if( Copy_u8Prescaler>=ADC_DIV2 && Copy_u8Prescaler <= ADC_DIV128 && Copy_u8Prescaler != 1)
+		WRITE_BITS(ADCSRA,Copy_u8Prescaler,0,2);
+}
+
+
+
+
 void ADC_voidInit(){
 	// ====== Reference============
 	#if ADC_REFERENCE == INTERNAL_REF
@@ -135,7 +177,6 @@ void ADC_voidInit(){
 		#error "Invalid ADC prescaler"
 	#endif
 
-	SET_BIT(ADCSRA, ADEN);
 
 }
 
@@ -225,77 +266,79 @@ void __vector_16(void)
 {
 	u8 LOC_u8Low  = ADCL;
 	u8 LOC_u8High = ADCH;
-	if(ADC_u8ISRState == ADC_CHANNEL_ASYNCH){
-		#if ADJ_DIR == RIGHT_ADJ
-			*ADC_u8ResultAsync = ((u16)LOC_u8High << 8) | LOC_u8Low;
-		#elif ADJ_DIR == LEFT_ADJ
-			#if LEFT_VALUE == APPROXIMATE_VALUE
-				*ADC_u8ResultAsync = LOC_u8High << 2;
-			#elif LEFT_VALUE == ALL_VALUE
+	if(pfNotification_Job != NULL){
+		if(ADC_u8ISRState == ADC_CHANNEL_ASYNCH){
+			#if ADJ_DIR == RIGHT_ADJ
+				*ADC_u8ResultAsync = ((u16)LOC_u8High << 8) | LOC_u8Low;
+			#elif ADJ_DIR == LEFT_ADJ
+				#if LEFT_VALUE == APPROXIMATE_VALUE
+					*ADC_u8ResultAsync = LOC_u8High << 2;
+				#elif LEFT_VALUE == ALL_VALUE
 
-				*ADC_u8ResultAsync = (LOC_u8High << 2) | (LOC_u8Low >> 6);
+					*ADC_u8ResultAsync = (LOC_u8High << 2) | (LOC_u8Low >> 6);
+				#else
+					#error "Invalid Left Value Method"
+				#endif
 			#else
-				#error "Invalid Left Value Method"
+				#error "Invalid Adjustment Direction"
 			#endif
-		#else
-			#error "Invalid Adjustment Direction"
-		#endif
 
 
-		ADC_u8State = ADC_IDLE;
-		pfNotification_Job();
-		ADC_voidReturnSaveConfig();
-	}
-	else if(ADC_u8ISRState == ADC_CHAIN_ASYNCH){
-		#if ADJ_DIR == RIGHT_ADJ
-			ADC_u8ChainResultAsync[ADC_u8Index] = ((u16)LOC_u8High << 8) | LOC_u8Low;
-		#elif ADJ_DIR == LEFT_ADJ
-			#if LEFT_VALUE == APPROXIMATE_VALUE
-				ADC_u8ChainResultAsync[ADC_u8Index] = LOC_u8High << 2;
-			#elif LEFT_VALUE == ALL_VALUE
-
-				ADC_u8ChainResultAsync[ADC_u8Index] = (LOC_u8High << 2) | (LOC_u8Low >> 6);
-			#else
-				#error "Invalid Left Value Method"
-			#endif
-		#else
-			#error "Invalid Adjustment Direction"
-		#endif
-
-		ADC_u8Index++;
-
-		if(ADC_u8Index == ADC_u8ChainSize){
 			ADC_u8State = ADC_IDLE;
 			pfNotification_Job();
 			ADC_voidReturnSaveConfig();
-
 		}
-		else{
-			WRITE_BITS(ADMUX,ADC_pu8ChainChannel[ADC_u8Index],0,4);
-			SET_BIT(ADCSRA ,ADSC);
-		}
+		else if(ADC_u8ISRState == ADC_CHAIN_ASYNCH){
+			#if ADJ_DIR == RIGHT_ADJ
+				ADC_u8ChainResultAsync[ADC_u8Index] = ((u16)LOC_u8High << 8) | LOC_u8Low;
+			#elif ADJ_DIR == LEFT_ADJ
+				#if LEFT_VALUE == APPROXIMATE_VALUE
+					ADC_u8ChainResultAsync[ADC_u8Index] = LOC_u8High << 2;
+				#elif LEFT_VALUE == ALL_VALUE
 
-	}
-	else if(ADC_u8ISRState == ADC_AUTO_TRIGGER_ASYNCH){
-		#if ADJ_DIR == RIGHT_ADJ
-
-			*ADC_u8ResultAsync = ((u16)LOC_u8High << 8) | LOC_u8Low;
-		#elif ADJ_DIR == LEFT_AD
-			#if LEFT_VALUE == APPROXIMATE_VALUE
-				*ADC_u8ResultAsync = LOC_u8High << 2;
-			#elif LEFT_VALUE == ALL_VALUE
-
-				*ADC_u8ResultAsync = (LOC_u8High << 2) | (LOC_u8Low >> 6);
+					ADC_u8ChainResultAsync[ADC_u8Index] = (LOC_u8High << 2) | (LOC_u8Low >> 6);
+				#else
+					#error "Invalid Left Value Method"
+				#endif
 			#else
-				#error "Invalid Left Value Method"
+				#error "Invalid Adjustment Direction"
 			#endif
-		#else
-			#error "Invalid Adjustment Direction"
-		#endif
+
+			ADC_u8Index++;
+
+			if(ADC_u8Index == ADC_u8ChainSize){
+				ADC_u8State = ADC_IDLE;
+				pfNotification_Job();
+				ADC_voidReturnSaveConfig();
+
+			}
+			else{
+				WRITE_BITS(ADMUX,ADC_pu8ChainChannel[ADC_u8Index],0,4);
+				SET_BIT(ADCSRA ,ADSC);
+			}
+
+		}
+		else if(ADC_u8ISRState == ADC_AUTO_TRIGGER_ASYNCH){
+			#if ADJ_DIR == RIGHT_ADJ
+
+				*ADC_u8ResultAsync = ((u16)LOC_u8High << 8) | LOC_u8Low;
+			#elif ADJ_DIR == LEFT_ADJ
+				#if LEFT_VALUE == APPROXIMATE_VALUE
+					*ADC_u8ResultAsync = LOC_u8High << 2;
+				#elif LEFT_VALUE == ALL_VALUE
+
+					*ADC_u8ResultAsync = (LOC_u8High << 2) | (LOC_u8Low >> 6);
+				#else
+					#error "Invalid Left Value Method"
+				#endif
+			#else
+				#error "Invalid Adjustment Direction"
+			#endif
 
 
-		pfNotification_Job();
-		SET_BIT(ADCSRA,ADIF);
+			pfNotification_Job();
+			SET_BIT(ADCSRA,ADIF);
 
+		}
 	}
 }

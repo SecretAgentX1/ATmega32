@@ -108,4 +108,16 @@ u8 ADC_u8StartConversionAsynch   (u8 Copy_u8Channel,void(*Copy_pfNotification)(v
 u8 ADC_u8StartChainAsynch 		 (Chain_t * Copy_Chain);
 u8 ADC_u8StartAutoTrigger        (void(*Copy_pfNotification)(void), u16* Copy_u8Result);
 u16 ADC_u16GetAutoResult      ();
+
+void ADC_voidChangeRef(u8 Copy_u8Ref);
+void ADC_voidChangeChannel(u8 Copy_u8Channel);
+void ADC_voidChangeMode(u8 Copy_u8Mode);
+
+void ADC_voidChangeMethod(u8 Copy_u8Method);
+void ADC_voidChangePrescaler(u8 Copy_u8Prescaler);
+
+void ADC_voidOn();
+
+void ADC_voidOff();
+
 #endif /* ADC_INTERFACE_H_ */
